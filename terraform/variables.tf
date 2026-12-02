@@ -1,0 +1,24 @@
+variable "project_id" {
+  type        = string
+  description = "GCP project to deploy into"
+}
+
+variable "region" {
+  type    = string
+  default = "us-central1"
+}
+
+variable "billing_account" {
+  type        = string
+  description = "Billing account ID that owns the budget"
+}
+
+variable "budget_usd" {
+  type    = number
+  default = 50
+}
+variable "bq_daily_query_mib" {
+  type        = number
+  default     = 512000
+  description = "Max BigQuery bytes scanned per day, in MiB (512000 = 500 GiB)"
+}
