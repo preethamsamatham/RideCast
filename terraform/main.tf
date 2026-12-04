@@ -64,3 +64,6 @@ resource "google_service_usage_consumer_quota_override" "bq_daily_bytes" {
   override_value = var.bq_daily_query_mib
   force          = true
 }
+output "project_number" {
+  value = data.google_project.this.number
+}
