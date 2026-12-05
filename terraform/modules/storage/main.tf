@@ -1,0 +1,1 @@
+# Data lake buckets (landing, curated, temp, code): added in RC-5
