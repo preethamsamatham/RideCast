@@ -22,3 +22,13 @@ variable "bq_daily_query_mib" {
   default     = 512000
   description = "Max BigQuery bytes scanned per day, in MiB (512000 = 500 GiB)"
 }
+
+variable "env" {
+  type        = string
+  description = "Environment name, used in labels and names"
+}
+
+variable "owner" {
+  type        = string
+  description = "Who to ask about these resources; used as a label"
+}
