@@ -34,3 +34,15 @@
   - Bucket deleted: soft delete keeps it 7 days; after that, re-run bootstrap and import the main resources.
 - Note: Versioning is undo, not backup. A real backup would be an independent copy in another project; not worth it for one small state file today.
 - Note: State and plan output contain sensitive values (e.g. the billing account in the budget ID), so access is IAM-only and state is never committed.
+
+
+## D-006 One folder per environment, shared modules; not workspaces (RC-4)
+- Decision: Each environment is its own root module (terraform/envs/dev, later terraform/envs/prod) with its own backend prefix (ridecast/dev, ridecast/prod) and tfvars file. Reusable code lives in terraform/modules/ (budget, bigquery, storage, iam) and is called from each env folder.
+- Why: The folder path tells you which environment a command will change, so prod can't be applied by accident from a dev terminal. Each env can differ on purpose (backend, provider pin, GCP project, sizes) without if-statements in shared code. Adding prod later is a new folder + prod.tfvars, not a copy of every resource.
+- Alternative considered: Terraform workspaces (one config, one state per workspace via terraform workspace select). Rejected: the active workspace is invisible state on your laptop, so it is easy to apply to the wrong env; all envs must share one backend and identical code; differences end up as terraform.workspace conditionals.
+- Also decided in RC-4:
+  - Refactors use moved blocks (envs/dev/moved.tf), not terraform state mv. The move is reviewed in the PR, applied together with the code, and the plan proves 0 to destroy before anything runs. Keep moved blocks until every state using this code has been applied.
+  - Modules declare minimum provider versions (>= 6.0); only env roots pin (~> 6.0) and commit .terraform.lock.hcl. Modules never configure providers; they inherit the root's.
+  - Env values live in committed envs/dev/dev.tfvars, passed with -var-file. The billing account stays in gitignored terraform.tfvars (auto-loaded).
+  - Labels project/env/owner are set once with provider default_labels on both google and google-beta.
+- Verified: after the refactor, terraform plan -var-file=dev.tfvars shows No changes; state addresses are module.budget.google_billing_budget.this and module.bigquery.google_service_usage_consumer_quota_override.daily_query_bytes.
