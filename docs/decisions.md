@@ -46,3 +46,29 @@
   - Env values live in committed envs/dev/dev.tfvars, passed with -var-file. The billing account stays in gitignored terraform.tfvars (auto-loaded).
   - Labels project/env/owner are set once with provider default_labels on both google and google-beta.
 - Verified: after the refactor, terraform plan -var-file=dev.tfvars shows No changes; state addresses are module.budget.google_billing_budget.this and module.bigquery.google_service_usage_consumer_quota_override.daily_query_bytes.
+
+## D-007 Data lake buckets: zones, location, lifecycle (RC-5)
+- Decision: Five buckets, one per stage, all named <project_id>-<zone>:
+  - landing: short-term inbox; files arrive here and are removed after processing.
+  - raw: permanent, never-modified copy of validated files (source of truth).
+  - curated: Dataproc's cleaned output; can always be rebuilt from raw.
+  - temp: scratch space for Spark and BigQuery jobs.
+  - code: PySpark jobs and DAG files.
+- Location: all buckets in us-central1. BigQuery datasets stay in the US multi-region (RC-6). Per the BigQuery locations doc, a US multi-region dataset can load from or query a us-central1 bucket with no transfer charge, and Dataproc also runs in us-central1, so both readers are free.
+- Lifecycle:
+  - temp: delete after 7 days; soft delete off (scratch data needs no undo, and soft-deleted bytes are billed). force_destroy = true.
+  - landing: delete objects under incoming/ after 30 days (min 7, so a Friday failure still has evidence on Monday). Failed files go to _quarantine/, which the rule never matches. Default 7-day soft delete kept as the undo if the processor deletes before copying.
+  - raw: move STANDARD objects to NEARLINE after 30 days. Nearline (30-day minimum, lower retrieval fee than Coldline) fits data we re-read a few times a year when fixing cleaning bugs. lifecycle { prevent_destroy = true } and force_destroy = false.
+  - code: object versioning on, so a bad deploy can be rolled back; noncurrent versions deleted once 3 newer exist.
+  - All buckets: uniform bucket-level access, public access prevention enforced.
+- Path convention:
+  - gs://<project>-landing/incoming/<trip_type>/<YYYY-MM>/<file>.parquet (monthly history)
+  - gs://<project>-landing/incoming/feed/<trip_type>/dt=<YYYY-MM-DD>/... (daily feed, Sprint 2)
+  - gs://<project>-landing/_quarantine/... (failed validation; never auto-deleted; leading underscore so Spark skips it)
+- Processing rule: landing -> raw is copy, verify CRC32C, then delete (GCS has no atomic move). A crash leaves a duplicate, never a gap; jobs are idempotent with deterministic paths.
+- Alternatives considered:
+  - One immutable landing zone, no raw: simpler and less storage, but mixes unvalidated and validated files and makes landing both inbox and archive.
+  - Buckets in the US multi-region: Dataproc in us-central1 would pay about $0.02/GiB on every read.
+  - Coldline for raw: cheaper storage, but a 90-day minimum and a higher retrieval fee for data we expect to re-read.
+- Verified: terraform destroy failed at plan with "Instance cannot be destroyed" on module.storage.google_storage_bucket.raw (nothing deleted); terraform plan afterwards showed No changes.
+- Note: prevent_destroy only guards Terraform. Console/gcloud deletes are covered by IAM (RC-7) and soft delete.
