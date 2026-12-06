@@ -55,6 +55,17 @@ module "bigquery" {
   daily_query_mib = var.bq_daily_query_mib
 }
 
+module "storage" {
+  source = "../../modules/storage"
+
+  project_id = var.project_id
+  location   = var.region
+}
+
 output "project_number" {
   value = data.google_project.this.number
+}
+
+output "bucket_names" {
+  value = module.storage.bucket_names
 }
