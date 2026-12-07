@@ -53,6 +53,28 @@ module "bigquery" {
 
   project_id      = var.project_id
   daily_query_mib = var.bq_daily_query_mib
+
+  location                   = var.bq_location
+  delete_contents_on_destroy = true
+
+    datasets = {
+    raw = {
+      description = "Trips and weather loaded from GCS as received. Written by load jobs, read by dbt staging only."
+    }
+    staging = {
+      description                   = "dbt staging models: renamed, typed, deduplicated. Tables expire after 7 days in dev."
+      default_table_expiration_days = 7
+    }
+    marts = {
+      description = "dbt facts and dimensions for analysts, BI and ML. The only dataset analysts can read."
+    }
+    ai = {
+      description = "BigQuery ML models, embeddings and prediction outputs."
+    }
+    ops = {
+      description = "Pipeline metadata: load audits, file checks, query cost, LLM and eval logs."
+    }
+  }
 }
 
 module "storage" {

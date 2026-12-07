@@ -72,3 +72,14 @@
   - Coldline for raw: cheaper storage, but a 90-day minimum and a higher retrieval fee for data we expect to re-read.
 - Verified: terraform destroy failed at plan with "Instance cannot be destroyed" on module.storage.google_storage_bucket.raw (nothing deleted); terraform plan afterwards showed No changes.
 - Note: prevent_destroy only guards Terraform. Console/gcloud deletes are covered by IAM (RC-7) and soft delete.
+
+## D-008 BigQuery datasets per layer (RC-6)
+- Decision: Five datasets, one per layer: raw, staging, marts, ai, ops. All in the US multi-region.
+- Why per layer, not per source: access follows layers (analysts get marts, never raw), and dbt maps one-to-one to staging and marts.
+- Location: US, so we can join bigquery-public-data (also US) and read our us-central1 buckets with no transfer charge (D-007). Location can't change after creation; moving means a new dataset plus a copy.
+- staging: default table expiration 7 days in dev. It applies only to tables created after it's set. No expiration on raw, marts, ai or ops, because an expiry there would delete data silently.
+- One google_bigquery_dataset with for_each over a map, keyed by dataset ID. Map keys give stable addresses; a list would shift indexes and recreate datasets.
+- delete_contents_on_destroy = true only in the dev root. Module default false.
+- Labels: layer per dataset, plus provider default_labels (project, env, owner).
+- Alternatives considered: per source (yellow, fhvhv, weather), which mixes clean and raw data under one access level; one dataset with table prefixes, which allows no dataset-level access control.
+- Verified: plan 5 to add / 0 change / 0 destroy; bq ls lists all five. Dry runs logged in docs/cost-log.md (SELECT * 6.97 GB; 2 columns 829.85 MB; LIMIT 10 still 6.97 GB).
