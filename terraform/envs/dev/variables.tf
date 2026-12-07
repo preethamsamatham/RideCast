@@ -32,3 +32,8 @@ variable "owner" {
   type        = string
   description = "Who to ask about these resources; used as a label"
 }
+
+variable "bq_location" {
+  type        = string
+  description = "BigQuery location for all datasets, e.g. US. Cannot be changed after creation."
+}

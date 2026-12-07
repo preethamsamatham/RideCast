@@ -13,3 +13,22 @@ variable "daily_query_mib" {
 
 }
 
+variable "datasets" {
+  description = "Datasets to create, keyed by dataset ID"
+  type = map(object({
+    description                   = string
+    default_table_expiration_days = optional(number)
+  }))
+}
+
+variable "location" {
+  type        = string
+  description = "BigQuery location for all datasets, e.g. US. Cannot be changed after creation."
+}
+
+variable "delete_contents_on_destroy" {
+  type        = bool
+  default     = false
+  description = "terraform destroy also deletes tables inside the dataset. Dev only."
+}
+
