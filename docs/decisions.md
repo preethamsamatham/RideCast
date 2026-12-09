@@ -83,3 +83,10 @@
 - Labels: layer per dataset, plus provider default_labels (project, env, owner).
 - Alternatives considered: per source (yellow, fhvhv, weather), which mixes clean and raw data under one access level; one dataset with table prefixes, which allows no dataset-level access control.
 - Verified: plan 5 to add / 0 change / 0 destroy; bq ls lists all five. Dry runs logged in docs/cost-log.md (SELECT * 6.97 GB; 2 columns 829.85 MB; LIMIT 10 still 6.97 GB).
+
+## D-009 One service account per component, predefined roles at resource level (RC-7)
+- Decision: Separate service accounts for ingest, dataproc, composer and dbt. Predefined roles granted on the bucket or dataset; project level only for roles that cannot go lower (bigquery.jobUser, dataproc.worker).
+- Additive `_iam_member` everywhere, never `_iam_binding`/`_iam_policy`: those are authoritative and would remove grants made outside this module (or fight other modules on every apply).
+- Laptop scripts run by impersonating the service account (Token Creator on that one account), not as my user, so tests prove the designed permissions. No service account keys.
+- Alternatives considered: one pipeline account (one leak exposes everything); custom roles (exact, but we maintain permission lists as APIs change); project-level storage roles (dataproc could delete raw).
+- Verified: impersonated rc-ingest could upload to landing but got 403 on delete.

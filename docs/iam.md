@@ -1,0 +1,27 @@
+# IAM: service accounts and grants (RC-7)
+
+All grants are additive `_iam_member` resources in `terraform/modules/iam`. No basic roles (Owner/Editor/Viewer) on any service account. No keys: humans impersonate, GCP services attach, CI uses WIF (RC-10).
+
+| Service account | Role | Resource | Why |
+|---|---|---|---|
+| rc-ingest | storage.objectCreator | bucket landing | Upload TLC files |
+| rc-ingest | storage.objectViewer | bucket landing | Check if a file exists (idempotent re-runs) |
+| rc-dataproc | storage.objectAdmin | bucket landing | Read, then delete after copy to raw |
+| rc-dataproc | storage.objectCreator | bucket raw | Add files; no delete, raw is immutable |
+| rc-dataproc | storage.objectViewer | bucket raw | Read raw for re-processing |
+| rc-dataproc | storage.objectAdmin | bucket curated | Write and rewrite cleaned Parquet |
+| rc-dataproc | storage.objectAdmin | bucket temp | Spark and BigQuery connector scratch |
+| rc-dataproc | storage.objectViewer | bucket code | Read PySpark job files |
+| rc-dataproc | bigquery.dataEditor | dataset raw | Load cleaned trips |
+| rc-dataproc | bigquery.jobUser | project | Run load/query jobs (jobs are project-scoped) |
+| rc-dataproc | dataproc.worker | project | Dataproc VMs talk to the service (no lower scope) |
+| rc-dbt | bigquery.dataViewer | dataset raw | Read sources, never change them |
+| rc-dbt | bigquery.dataEditor | dataset staging | Build staging models |
+| rc-dbt | bigquery.dataEditor | dataset marts | Build marts |
+| rc-dbt | bigquery.jobUser | project | Run queries |
+| rc-composer | (none yet) | | composer.worker is broad; added in Sprint 6 with the environment |
+| user (impersonator_email) | iam.serviceAccountTokenCreator | service account rc-ingest | Laptop tests run as rc-ingest |
+
+## Verified (Dec 9)
+- As rc-ingest: upload to landing succeeded; delete returned 403 `storage.objects.delete` denied.
+- Side effect: rc-ingest cannot overwrite objects (overwrite = delete + create), so ingest must skip existing files.
