@@ -57,7 +57,7 @@ module "bigquery" {
   location                   = var.bq_location
   delete_contents_on_destroy = true
 
-    datasets = {
+  datasets = {
     raw = {
       description = "Trips and weather loaded from GCS as received. Written by load jobs, read by dbt staging only."
     }
