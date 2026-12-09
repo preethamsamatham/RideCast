@@ -87,9 +87,9 @@ module "storage" {
 module "iam" {
   source = "../../modules/iam"
 
-  project_id   = var.project_id
-  bucket_names = module.storage.bucket_names
-  dataset_ids  = module.bigquery.dataset_ids
+  project_id         = var.project_id
+  bucket_names       = module.storage.bucket_names
+  dataset_ids        = module.bigquery.dataset_ids
   impersonator_email = var.impersonator_email
 
   service_accounts = {
