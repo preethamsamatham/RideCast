@@ -37,3 +37,8 @@ variable "bq_location" {
   type        = string
   description = "BigQuery location for all datasets, e.g. US. Cannot be changed after creation."
 }
+
+variable "impersonator_email" {
+  type        = string
+  description = "Human user allowed to impersonate rc-ingest for testing"
+}

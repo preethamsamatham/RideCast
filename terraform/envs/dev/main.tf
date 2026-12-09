@@ -57,7 +57,7 @@ module "bigquery" {
   location                   = var.bq_location
   delete_contents_on_destroy = true
 
-    datasets = {
+  datasets = {
     raw = {
       description = "Trips and weather loaded from GCS as received. Written by load jobs, read by dbt staging only."
     }
@@ -82,6 +82,23 @@ module "storage" {
 
   project_id = var.project_id
   location   = var.region
+}
+
+module "iam" {
+  source = "../../modules/iam"
+
+  project_id         = var.project_id
+  bucket_names       = module.storage.bucket_names
+  dataset_ids        = module.bigquery.dataset_ids
+  impersonator_email = var.impersonator_email
+
+  service_accounts = {
+    ingest   = "Downloads TLC files and writes them to the landing bucket"
+    dataproc = "Runs Spark cleaning jobs: reads landing/raw, writes curated and BigQuery raw"
+    composer = "Runs Airflow DAGs that trigger ingest, Dataproc and dbt"
+    dbt      = "Builds dbt models: reads raw, writes staging and marts"
+  }
+
 }
 
 output "project_number" {
