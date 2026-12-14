@@ -7,3 +7,4 @@ __pycache__/
 .env
 tfplan
 !dev.tfvars
+.archify/

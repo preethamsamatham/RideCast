@@ -90,3 +90,17 @@
 - Laptop scripts run by impersonating the service account (Token Creator on that one account), not as my user, so tests prove the designed permissions. No service account keys.
 - Alternatives considered: one pipeline account (one leak exposes everything); custom roles (exact, but we maintain permission lists as APIs change); project-level storage roles (dataproc could delete raw).
 - Verified: impersonated rc-ingest could upload to landing but got 403 on delete.
+
+## D-010 Ingest: stream to landing, skip by size, never overwrite (RC-8)
+Decision: ingest/download_tlc.py streams each TLC monthly file straight into landing (8 MiB resumable chunks, no local disk) and runs as rc-ingest. Per month: HEAD the source, then upload, skip (object exists with the same size) or mismatch (exists with a different size).
+Mismatch: log ERROR, leave the object, exit 1 so a scheduler marks the run failed. rc-ingest can't overwrite (overwrite = delete + create; no storage.objects.delete, D-009), and a republished source file should be a human decision, not a silent replace.
+Upload uses if_generation_match=0 (create only if absent), so two concurrent runs can't both write; the loser gets 412 and skips. checksum=crc32c rejects corrupted uploads.
+Streaming, not disk: peak Python memory 17.4 MiB for 50-64 MB files (about two chunks), the same for any file size; nothing to clean up on Cloud Run's small disk. Trade-off: a failed upload restarts that month from byte 0.
+Retries: connection errors, timeouts and 5xx retried 3 times with exponential backoff (2, 4, 8 s); 4xx fails immediately. A missing month (403/404) is logged as "not published yet" and skipped.
+Metadata on every object: source_url, downloaded_at (UTC).
+Alternatives considered:
+Overwrite on mismatch (objectAdmin for rc-ingest): a script bug could then delete data.
+Upload beside as _v2: no data loss, but downstream sees two files for one month. Upgrade path once ops.load_audit exists (Sprint 2).
+Download to disk then upload: easier to checksum before upload and to resume, but needs free disk equal to the file.
+Known limitation: size-only skip misses a republished file with the same byte count. Upgrade: compare the source ETag/MD5 with the object's md5_hash.
+Verified: rerun logged skip for all present months; full 2024 = 12 files, 693,001,713 bytes, matches gcloud storage du; 41,169,720 rows from footers (docs/data-notes.md).
