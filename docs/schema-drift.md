@@ -59,7 +59,7 @@ Counted on 2024-01 (2,964,624 rows) with `ingest/dq_counts.sql`: one DuckDB scan
 | `passenger_count` 0 or NULL | 171,627 | 5.79% | Driver-entered field. Too noisy to reject on, so track as a metric only. |
 | `trip_distance` 0 or > 100 miles | 60,430 | 2.04% | Includes zero-distance cancels. Needs a business definition before enforcing. |
 | `total_amount` != sum of parts (+-$0.01) | 761,838 | 25.70% | **The rule is wrong, not the data.** See below. |
-| | Money column NULL (rule F can't be evaluated) | 0 | 0% | Counted separately: pass / fail / not evaluable. A NULL never counts as a pass. 0 in 2024-01, so rule F's count is complete for this month. |
+|  Money column NULL (rule F can't be evaluated) | 0 | 0% | Counted separately: pass / fail / not evaluable. A NULL never counts as a pass. 0 in 2024-01, so rule F's count is complete for this month. |
 
 ### Why the total check fails 25.7% of rows
 

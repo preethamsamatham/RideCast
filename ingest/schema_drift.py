@@ -1,7 +1,7 @@
 """Print one Markdown table comparing yellow-taxi Parquet schemas across years (RC-9)."""
 import argparse
-import duckdb
 
+import duckdb
 from download_tlc import SOURCE_BASE
 
 DEFAULT_MONTHS = ["2010-01", "2015-01", "2019-01", "2024-01"]
