@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 
 import google.auth
 import requests
+import urllib3
 from google.api_core.exceptions import PreconditionFailed
 from google.auth import impersonated_credentials
 from google.cloud import storage
@@ -81,7 +82,8 @@ def stream_upload(bucket: storage.Bucket, url: str, path: str, size: int) -> Non
 
 
 def is_retryable(e: Exception) -> bool:
-    if isinstance(e, (requests.ConnectionError, requests.Timeout)):
+    if isinstance(e, (requests.ConnectionError, requests.Timeout,
+                      urllib3.exceptions.ProtocolError, urllib3.exceptions.ReadTimeoutError)):
         return True
     if isinstance(e, requests.HTTPError) and e.response is not None:
         return e.response.status_code >= 500
