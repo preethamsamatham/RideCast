@@ -8,3 +8,9 @@ __pycache__/
 tfplan
 !dev.tfvars
 .archify/
+
+data/
+.pytest_cache/
+skills-lock.json
+.agents/
+.claude/
