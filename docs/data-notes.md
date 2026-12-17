@@ -30,3 +30,26 @@
 - Row groups: 3-4 per file, about 1M rows each (unit of parallelism for Spark, Sprint 3).
 - Seasonality: Jan, Feb, Jul, Aug are the quietest months; Oct is the busiest.
 - A month TLC hasn't published returns HTTP 403 (not 404) from CloudFront: S3 behind CloudFront hides whether a key exists from callers who cannot list the bucket. The script treats 403 and 404 as "not published yet", so a real access block would look the same; a run where every month is skipped should be investigated.
+
+## NYC TLC yellow, older eras (RC-9, RC-18)
+
+- Same source pattern as above; landing path gs://ridecast-dev-landing/incoming/yellow/<YYYY-MM>/. Uploaded Dec 14 with ingest/download_tlc.py. Used as era fixtures for spark/jobs/clean_trips.py.
+
+| Month | Size (bytes) | Rows | Notes |
+|---|---:|---:|---|
+| 2010-01 | 515,402,953 | 14,863,778 | 18 columns, snake_case, lat/lon instead of zone IDs, codes as text |
+| 2015-06 | 171,760,764 | 12,324,936 | published file already has PULocationID/DOLocationID |
+| 2019-01 | 110,439,634 | not counted yet | passenger_count is double |
+
+### 2010-01 profile (local pyspark, Dec 14)
+- vendor_id: VTS 7,448,983; CMT 6,571,159; DDS 843,636.
+- payment_type (mixed case, one with a trailing space): CAS 5,621,301; Cre 4,532,676; Cas 4,424,339; CRE 242,607; "No " 35,258; Dis 7,597. Cleaned with upper(trim()) before decoding (D-011).
+- rate_code is "1" for every row. Treat 2010 ratecode_id as unreliable, not as "all standard-rate trips".
+- Timestamps are strings in yyyy-MM-dd HH:mm:ss, parsed with try_cast to TimestampNTZ.
+
+### Cleaning results (clean_trips.py, Dec 17)
+| Month | rows_in | rows_out | dropped | Why dropped |
+|---|---:|---:|---:|---|
+| 2024-01 | 2,964,624 | 2,964,606 | 18 | pickup date outside January (same 18 as RC-9) |
+| 2015-06 | 12,324,936 | 12,324,936 | 0 | no stray dates in this month |
+- Re-running 2024-01 gave the same rows_out (dynamic partition overwrite, no duplicates).
