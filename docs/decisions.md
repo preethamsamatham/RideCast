@@ -104,3 +104,25 @@
   - Download to disk then upload: easier to checksum before upload and to resume, but needs free disk equal to the file.
 - Known limitation: size-only skip misses a republished file with the same byte count. Upgrade: compare the source ETag/MD5 with the object's md5_hash.
 - Verified: rerun logged skip for all present months; full 2024 = 12 files, 693,001,713 bytes, matches gcloud storage du; 41,169,720 rows from footers (docs/data-notes.md).
+
+## D-011 Spark cleaning job: one target schema for every era (RC-18)
+- Decision: spark/jobs/clean_trips.py maps every TLC yellow era (2010, 2015, 2019, 2024) onto one 23-column snake_case schema (TARGET_SCHEMA) through a lookup dict (COLUMN_MAP), not per-year if-chains. A source column missing from the map raises UnmappedColumnError, and so do two source columns that map to one target: fail loudly, same rule as D-010.
+- Types:
+  - pickup_ts / dropoff_ts are TimestampNTZ (no time zone). The values are New York local time (docs/data-notes.md), and NTZ loads as BigQuery DATETIME; TIMESTAMP would treat them as UTC.
+  - Money columns are Decimal(10,2), loaded as BigQuery NUMERIC, so revenue sums are exact.
+  - All casts use try_cast. Spark 4 runs in ANSI mode by default, where a bad cast fails the whole job; try_cast turns the bad value into NULL instead (NaN passenger_count, unparseable 2010 timestamp).
+- 2010 codes (text in 2010, integers later), matched after upper(trim()):
+  - vendor: CMT -> 1, VTS -> 2, DDS -> NULL.
+  - payment: CRE -> 1 (card), CAS -> 2 (cash), NO -> 3 (no charge), DIS -> 4 (dispute).
+  - Source: TLC yellow data dictionary, https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_yellow.pdf. 1 = Creative Mobile Technologies matches CMT by name (strong). 2 is listed as Curb Mobility today; VTS -> 2 is a GUESS based on an older dictionary listing 2 as VeriFone. DDS has no code in the dictionary, so it stays NULL rather than getting an invented number (843,636 of 14,863,778 rows in 2010-01, 5.7%).
+  - 2010 surcharge is mapped to extra (GUESS: closest modern column).
+- Zones: explicit broadcast() LEFT join to taxi_zone_lookup.csv (265 zones, 12 KiB, gs://ridecast-dev-code/reference/), once for pickup and once for dropoff. LEFT, because 2010 rows have NULL zone IDs and NULL never equals anything in a join: an inner join would drop whole 2010 months. zone_source records which case a row is: zone_id, gps_only (2010 lat/lon) or none.
+- Output: Parquet partitioned by pickup_date, written with mode overwrite and spark.sql.sources.partitionOverwriteMode=dynamic, so a run replaces only the date folders it writes. keep_month first drops rows dated outside --month, otherwise a stray 2023-12-31 row would overwrite that day's folder from another month's run. A re-run gives the same count.
+- Input: --input is any path. Today it reads local copies of the landing files; production runs (RC-20 cluster, RC-21 Serverless) read the raw bucket (D-007).
+- rows_out is counted by reading the output back, not out.count(): it checks what is on disk, so an accidental append would show up as a doubled count.
+- Alternatives considered:
+  - if-chains per year: every new era edits the logic; the dict is data and is tested per era.
+  - Inner zone join: silently loses all GPS-only years.
+  - Static overwrite: wipes every month in the output folder. Append: a re-run duplicates the month.
+  - Invent a vendor code for DDS: looks complete but is made-up data.
+- Verified: 13 pytest tests pass locally in 24 s, no GCP. Real runs (WSL2, Spark 4.2.1): 2024-01 rows_in 2,964,624, rows_out 2,964,606, dropped 18 (matches the RC-9 out-of-month count); a second run gave the same 2,964,606. 2015-06 rows_in 12,324,936, rows_out 12,324,936, dropped 0.
