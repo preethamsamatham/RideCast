@@ -1,15 +1,15 @@
 """RC-18: conform one month of NYC yellow taxi trips (2010-2024) to one schema."""
 import argparse
 import logging
- 
+
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
- 
+
 log = logging.getLogger("clean_trips")
- 
+
 MONEY = T.DecimalType(10, 2)
- 
+
 TARGET_SCHEMA = T.StructType([
     T.StructField("vendor_id", T.IntegerType()),
     T.StructField("pickup_ts", T.TimestampNTZType()),
@@ -35,7 +35,7 @@ TARGET_SCHEMA = T.StructType([
     T.StructField("dropoff_longitude", T.DoubleType()),
     T.StructField("dropoff_latitude", T.DoubleType()),
 ])
- 
+
 # Lower-cased source name -> target name. One entry per name ever seen (RC-9).
 COLUMN_MAP = {
     "vendorid": "vendor_id",
@@ -67,25 +67,25 @@ COLUMN_MAP = {
     "dropoff_longitude": "dropoff_longitude",
     "dropoff_latitude": "dropoff_latitude",
 }
- 
+
 # 2010 text codes -> TLC's integer codes (1 card, 2 cash, 3 no charge, 4 dispute).
 VENDOR_CODES_2010 = {"CMT": 1, "VTS": 2}  # DDS has no modern code -> NULL (D-011)
 PAYMENT_CODES_2010 = {"CRE": 1, "CAS": 2, "NO": 3, "DIS": 4}
- 
+
 ZONE_SCHEMA = T.StructType([
     T.StructField("LocationID", T.IntegerType()),
     T.StructField("Borough", T.StringType()),
     T.StructField("Zone", T.StringType()),
     T.StructField("service_zone", T.StringType()),
 ])
- 
+
 ZONE_COLUMNS = ["pu_borough", "pu_zone", "do_borough", "do_zone", "zone_source"]
- 
- 
+
+
 class UnmappedColumnError(ValueError):
     """A source file has a column the contract doesn't know about."""
- 
- 
+
+
 def rename_columns(df: DataFrame) -> DataFrame:
     """Rename every era's source columns to target names. Fail on anything unknown."""
     renames = {}
@@ -97,15 +97,15 @@ def rename_columns(df: DataFrame) -> DataFrame:
             raise UnmappedColumnError(f"Two source columns map to {target}")
         renames[source] = target
     return df.withColumnsRenamed(renames)
- 
- 
+
+
 def _lookup(col_name: str, codes: dict[str, int]) -> Column:
     """Map a messy text code to an int via a dict. Unknown codes become NULL."""
     pairs = [F.lit(x) for kv in codes.items() for x in kv]
     key = F.upper(F.trim(F.col(col_name)))
     return F.element_at(F.create_map(*pairs), key)
- 
- 
+
+
 def decode_2010_codes(df: DataFrame) -> DataFrame:
     """2010 stores vendor and payment as text; later eras already use TLC's ints."""
     if dict(df.dtypes).get("vendor_id") != "string":
@@ -114,8 +114,8 @@ def decode_2010_codes(df: DataFrame) -> DataFrame:
         "vendor_id": _lookup("vendor_id", VENDOR_CODES_2010),
         "payment_type": _lookup("payment_type", PAYMENT_CODES_2010),
     })
- 
- 
+
+
 def to_target_types(df: DataFrame) -> DataFrame:
     """One projection: every target column, in order, cast; missing ones as typed NULL."""
     present = set(df.columns)
@@ -125,8 +125,8 @@ def to_target_types(df: DataFrame) -> DataFrame:
         .alias(f.name)
         for f in TARGET_SCHEMA.fields
     ])
- 
- 
+
+
 def add_zones(trips: DataFrame, zones: DataFrame) -> DataFrame:
     """Attach pickup/dropoff borough and zone; flag eras that only have GPS."""
     pu = zones.select(
@@ -150,16 +150,16 @@ def add_zones(trips: DataFrame, zones: DataFrame) -> DataFrame:
         .join(F.broadcast(do), on="do_location_id", how="left")
         .withColumn("zone_source", zone_source)
     )
- 
- 
+
+
 def keep_month(df: DataFrame, month: str) -> DataFrame:
     """Keep trips that start inside --month, so a re-run never touches other months."""
     start = F.to_date(F.lit(f"{month}-01"))
     return df.where(
         (F.col("pickup_date") >= start) & (F.col("pickup_date") < F.add_months(start, 1))
     )
- 
- 
+
+
 def transform(raw: DataFrame, zones: DataFrame, month: str) -> DataFrame:
     """All the logic, no I/O: raw month in, curated rows out."""
     df = to_target_types(decode_2010_codes(rename_columns(raw)))
@@ -167,18 +167,20 @@ def transform(raw: DataFrame, zones: DataFrame, month: str) -> DataFrame:
     df = df.withColumn("pickup_date", F.to_date("pickup_ts"))
     df = keep_month(df, month)
     return df.select(*TARGET_SCHEMA.fieldNames(), *ZONE_COLUMNS, "pickup_date")
- 
- 
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    p = argparse.ArgumentParser(description="Conform one month of TLC trips to the RideCast schema.")
+    p = argparse.ArgumentParser(
+        description="Conform one month of TLC trips to the RideCast schema."
+    )
     p.add_argument("--trip-type", required=True, choices=["yellow"])
     p.add_argument("--month", required=True, help="YYYY-MM")
     p.add_argument("--input", required=True, help="that month's Parquet file")
     p.add_argument("--output", required=True, help="curated folder for this trip type")
     p.add_argument("--zones", required=True, help="taxi_zone_lookup.csv")
     args = p.parse_args()
- 
+
     spark = (
         SparkSession.builder.appName(f"clean_trips_{args.trip_type}_{args.month}")
         .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
@@ -188,14 +190,13 @@ def main() -> None:
     zones = spark.read.csv(args.zones, header=True, schema=ZONE_SCHEMA)
     out = transform(raw, zones, args.month)
     out.write.mode("overwrite").partitionBy("pickup_date").parquet(args.output)
- 
+
     rows_in = raw.count()
     rows_out = keep_month(spark.read.parquet(args.output), args.month).count()
     log.info("month=%s rows_in=%d rows_out=%d dropped=%d",
              args.month, rows_in, rows_out, rows_in - rows_out)
     spark.stop()
- 
- 
+
+
 if __name__ == "__main__":
     main()
- 

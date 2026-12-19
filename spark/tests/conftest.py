@@ -1,13 +1,13 @@
 import sys
 from pathlib import Path
- 
+
 import pytest
 from pyspark.sql import SparkSession
- 
+
 # Make spark/jobs importable, so tests can `import clean_trips`.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jobs"))
- 
- 
+
+
 @pytest.fixture(scope="session")
 def spark():
     session = (
@@ -21,4 +21,3 @@ def spark():
     )
     yield session
     session.stop()
- 
