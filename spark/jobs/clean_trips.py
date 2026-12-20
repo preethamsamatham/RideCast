@@ -2,6 +2,7 @@
 import argparse
 import logging
 import uuid
+from datetime import datetime, timezone
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -234,6 +235,20 @@ def check_thresholds(results: list[dict], threshold: float = DQ_THRESHOLD) -> No
         detail = ", ".join(f"{r['rule']}={r['rows_failed']}/{r['rows_checked']}" for r in over)
         raise DQThresholdError(f"Rules over {threshold:.0%}: {detail}")
 
+def to_bq_rows(results: list[dict], loaded_at: datetime) -> list[dict]:
+    """The rows for ops.dq_results: each result plus when it was written (JSON-ready)."""
+    return [{**r, "loaded_at": loaded_at.isoformat()} for r in results]
+
+
+def write_dq_results(results: list[dict], project: str, table: str = "ops.dq_results") -> None:
+    """Append this run's results with a batch load job (free), not streaming inserts."""
+    from google.cloud import bigquery   # only needed when --bq-project is given
+
+    client = bigquery.Client(project=project)
+    rows = to_bq_rows(results, datetime.now(timezone.utc))
+    config = bigquery.LoadJobConfig(write_disposition="WRITE_APPEND")
+    client.load_table_from_json(rows, f"{project}.{table}", job_config=config).result()
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     p = argparse.ArgumentParser(
@@ -245,6 +260,7 @@ def main() -> None:
     p.add_argument("--output", required=True, help="curated folder for this trip type")
     p.add_argument("--zones", required=True, help="taxi_zone_lookup.csv")
     p.add_argument("--run-id", default=None, help="defaults to a random id")
+    p.add_argument("--bq-project", default=None, help="write DQ results to <project>.ops")
     args = p.parse_args()
 
     spark = (
@@ -261,6 +277,8 @@ def main() -> None:
     for r in results:
         log.info("dq run_id=%s month=%s rule=%s failed=%d of %d",
                  run_id, args.month, r["rule"], r["rows_failed"], r["rows_checked"])
+    if args.bq_project:
+        write_dq_results(results, args.bq_project)   # before the check, so failed runs show too
     check_thresholds(results)          # raises -> exit code 1, nothing written to curated
     write_outputs(tagged, args.output, args.month)         # actions 2 and 3
     tagged.unpersist()

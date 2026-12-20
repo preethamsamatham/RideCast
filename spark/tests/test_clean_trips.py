@@ -4,7 +4,7 @@ from datetime import datetime as dt
 import clean_trips as ct
 import pytest
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 from decimal import Decimal
 
 
@@ -227,3 +227,16 @@ def test_check_thresholds(failed, should_raise):
             ct.check_thresholds(results)
     else:
         ct.check_thresholds(results)                              # 5% exactly is allowed
+
+
+
+
+# ---------- RC-19: rows for ops.dq_results ----------
+
+def test_to_bq_rows_adds_loaded_at():
+    results = [{"run_id": "r1", "month": "2024-01", "rule": "negative_fare",
+                "rows_checked": 100, "rows_failed": 2}]
+    when = dt(2026, 12, 19, 18, 0, tzinfo=timezone.utc)
+    rows = ct.to_bq_rows(results, when)
+    assert rows == [{**results[0], "loaded_at": "2026-12-19T18:00:00+00:00"}]
+    assert "loaded_at" not in results[0]                  # input left unchanged        
