@@ -126,3 +126,27 @@
   - Static overwrite: wipes every month in the output folder. Append: a re-run duplicates the month.
   - Invent a vendor code for DDS: looks complete but is made-up data.
 - Verified: 13 pytest tests pass locally in 24 s, no GCP. Real runs (WSL2, Spark 4.2.1): 2024-01 rows_in 2,964,624, rows_out 2,964,606, dropped 18 (matches the RC-9 out-of-month count); a second run gave the same 2,964,606. 2015-06 rows_in 12,324,936, rows_out 12,324,936, dropped 0.
+
+## D-012 Data quality rules: tag, keep, count, then fail (RC-19)
+- Decision: clean_trips.py tags every row with the FIRST rule it breaks (dq_rule), keeps rejected rows instead of deleting them, counts rejections per rule in one pass, writes the counts to BigQuery ops.dq_results, and fails the run if any rule rejects more than 5% of the month.
+- Rules, checked in this order (dq_rules()):
+  1. null_pickup_ts: pickup missing or unparseable (try_cast gave NULL).
+  2. outside_month: pickup date not in --month. Replaces RC-18's silent keep_month filter.
+  3. dropoff_before_pickup.
+  4. duration_over_24h.
+  5. negative_fare: fare_amount < 0. In 2024-01, 72% of these are payment_type 4 (dispute) or 3 (no charge): adjustment records, not rides (data: Preetham's groupBy, Dec 19; payment codes from the TLC data dictionary). Not matched to their original trips (GUESS).
+  6. distance_over_200mi.
+  - NULL in a checked column is not a failure (NULL < 0 is NULL, not true). Edges pass: exactly 24 h, $0.00, exactly 200 mi.
+- First rule wins: F.coalesce(F.when(rule1, name1), F.when(rule2, name2), ...). Each row has one label, so rule counts add up to the rejected total. rows_failed means "rejected BY this rule", not "breaks this rule".
+- Rejected rows: written with their dq_rule to <output>/_rejected/month=YYYY-MM/, plain overwrite of that month folder (a re-run replaces, does not add). Not partitioned by pickup_date, because outside_month rows carry another month's date and would land in that month's folder. Spark skips folders starting with _ when reading <output> (proven by test_rejected_folder_is_hidden_and_rerun_safe).
+- Counts: one tagged.groupBy("dq_rule").count(); only ~7 count rows reach the driver. The tagged DataFrame is cached because three actions use it (count, good write, rejected write), then unpersisted. On 2015-06 the cache spilled to disk locally (MEMORY_AND_DISK), which is expected.
+- Threshold: DQ_THRESHOLD = 0.05 per rule (GUESS; worst real rule seen is 1.26%). check_thresholds runs before any write to curated, so a bad month writes nothing and exits 1 (DQThresholdError). The counts are written to BigQuery before the check, so a failed run still records why.
+- ops.dq_results (Terraform, terraform/envs/dev/ops_tables.tf): run_id, month, rule, rows_checked, rows_failed, loaded_at, all REQUIRED. No partitioning (about 6 rows per run). rc-dataproc has bigquery.dataEditor on the ops dataset only.
+- Writing the results: google-cloud-bigquery load_table_from_json with WRITE_APPEND, from the driver (Option B, chosen by Preetham Dec 19). Batch load jobs are free; streaming inserts are billed (https://cloud.google.com/bigquery/pricing#data_ingestion_pricing). Optional: only with --bq-project.
+- Alternatives considered:
+  - Drop bad rows: simplest, but no audit trail and nothing to reprocess.
+  - One filter().count() per rule: one full scan per rule.
+  - spark-bigquery connector (Option A): right tool for large DataFrames, but its README lists Spark 4.0 only (we run 4.2.1 locally) and the results are already six dicts on the driver. Planned for loading curated trips later.
+  - Streaming inserts: billed, and rows sit in a buffer before they can be changed.
+  - Load what passed even above the threshold: a month with 40% rejected rows is probably a schema problem, not dirty rows.
+- Verified: 30 pytest tests pass locally. Real runs (WSL2, Spark 4.2.1, Dec 19) wrote 6 rows each to ops.dq_results: 2024-01 rejected 37,567 of 2,964,624; 2015-06 rejected 4,661 of 12,324,936. Rule counts add up to the rejected total in both.

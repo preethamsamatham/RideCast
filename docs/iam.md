@@ -21,6 +21,7 @@ All grants are additive `_iam_member` resources in `terraform/modules/iam`. No b
 | rc-dbt | bigquery.jobUser | project | Run queries |
 | rc-composer | (none yet) | | composer.worker is broad; added in Sprint 6 with the environment |
 | user (impersonator_email) | iam.serviceAccountTokenCreator | service account rc-ingest | Laptop tests run as rc-ingest |
+| rc-dataproc | bigquery.dataEditor | dataset ops | Write DQ results to ops.dq_results (RC-19) |
 
 ## Verified (Dec 9)
 - As rc-ingest: upload to landing succeeded; delete returned 403 `storage.objects.delete` denied.

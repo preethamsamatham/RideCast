@@ -14,3 +14,4 @@ data/
 skills-lock.json
 .agents/
 .claude/
+.ruff_cache/
