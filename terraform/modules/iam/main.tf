@@ -25,6 +25,7 @@ locals {
   dataset_grants = [
     { sa = "dataproc", dataset = "raw", role = "roles/bigquery.dataEditor" },
     { sa = "dbt", dataset = "raw", role = "roles/bigquery.dataViewer" },
+    { sa = "dataproc", dataset = "ops", role = "roles/bigquery.dataEditor" },
     { sa = "dbt", dataset = "staging", role = "roles/bigquery.dataEditor" },
     { sa = "dbt", dataset = "marts", role = "roles/bigquery.dataEditor" },
   ]
@@ -67,3 +68,4 @@ resource "google_service_account_iam_member" "ingest_impersonation" {
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "user:${var.impersonator_email}"
 }
+
