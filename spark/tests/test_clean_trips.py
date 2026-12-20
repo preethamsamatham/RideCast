@@ -4,6 +4,9 @@ from datetime import datetime as dt
 import clean_trips as ct
 import pytest
 
+from datetime import timedelta
+from decimal import Decimal
+
 
 # ---------- fixtures: tiny DataFrames shaped like each era ----------
 
@@ -50,12 +53,15 @@ ERA_2024 = (
 
 
 def row_modern(pickup=dt(2024, 1, 15, 8, 0), pu=132, passengers=1, fees=(2.5, 1.75)):
-    return (2, pickup, dt(2024, 1, 15, 8, 20), passengers, 3.2, 1, "N", pu, 230, 1,
+    dropoff = pickup + timedelta(minutes=20) if pickup else None
+    return (2, pickup, dropoff, passengers, 3.2, 1, "N", pu, 230, 1,
             30.5, 1.0, 0.5, 6.0, 0.0, 1.0, 41.3, *fees)
 
 
 def run(spark, zones, rows, schema, month):
-    return ct.transform(spark.createDataFrame(rows, schema), zones, month)
+    """Good rows only, so the RC-18 tests keep checking what lands in curated."""
+    good, _ = ct.split_rejected(ct.transform(spark.createDataFrame(rows, schema), zones, month))
+    return good
 
 
 # ---------- every era leaves the job in the same shape ----------
@@ -140,3 +146,84 @@ def test_rerun_rewrites_only_its_own_month(spark, zones, tmp_path):
         df.write.mode("overwrite").partitionBy("pickup_date").parquet(path)
     days = sorted(str(r.pickup_date) for r in spark.read.parquet(path).collect())
     assert days == ["2024-01-15", "2024-02-15"]
+
+
+
+# ---------- RC-19: each row is tagged with the first rule it breaks ----------
+
+DQ_SCHEMA = (
+    "pickup_ts TIMESTAMP_NTZ, dropoff_ts TIMESTAMP_NTZ, pickup_date DATE, "
+    "fare_amount DECIMAL(10,2), trip_distance DOUBLE"
+)
+
+
+def dq_row(pickup=dt(2024, 1, 15, 9, 0), minutes=20, fare="12.50", miles=2.0):
+    dropoff = pickup + timedelta(minutes=minutes) if pickup else None
+    date = pickup.date() if pickup else None
+    return (pickup, dropoff, date, Decimal(fare) if fare else None, miles)
+
+
+@pytest.mark.parametrize("row, expected", [
+    (dq_row(), None),                                         # clean trip
+    (dq_row(pickup=None), "null_pickup_ts"),                  # unparseable pickup
+    (dq_row(pickup=dt(2023, 12, 31, 23, 50)), "outside_month"),
+    (dq_row(minutes=-5), "dropoff_before_pickup"),
+    (dq_row(minutes=25 * 60), "duration_over_24h"),
+    (dq_row(fare="-12.50"), "negative_fare"),
+    (dq_row(miles=250.0), "distance_over_200mi"),
+    (dq_row(minutes=-5, fare="-12.50"), "dropoff_before_pickup"),  # first rule wins
+    (dq_row(fare=None, miles=None), None),                    # NULL is not a failure
+    (dq_row(minutes=24 * 60, fare="0.00", miles=200.0), None),  # edges pass
+])
+def test_tag_rules(spark, row, expected):
+    df = spark.createDataFrame([row], DQ_SCHEMA)
+    assert ct.tag_rules(df, "2024-01").first()["dq_rule"] == expected
+
+    
+
+# ---------- RC-19: rejected rows are kept, not deleted ----------
+
+def test_rejected_rows_keep_their_rule(spark, zones):
+    rows = [row_modern(),                                # good
+            row_modern(pickup=dt(2024, 2, 1, 0, 10)),    # next month
+            row_modern(pickup=None)]                     # no pickup
+    tagged = ct.transform(spark.createDataFrame(rows, ERA_2024), zones, "2024-01")
+    good, rejected = ct.split_rejected(tagged)
+    assert good.count() == 1
+    assert "dq_rule" not in good.columns
+    assert sorted(r.dq_rule for r in rejected.collect()) == ["null_pickup_ts", "outside_month"]
+
+
+def test_rejected_folder_is_hidden_and_rerun_safe(spark, zones, tmp_path):
+    out = str(tmp_path / "yellow")
+    rows = [row_modern(), row_modern(pickup=dt(2024, 2, 1, 0, 10)), row_modern(pickup=None)]
+    tagged = ct.transform(spark.createDataFrame(rows, ERA_2024), zones, "2024-01")
+    for _ in range(2):                                   # same month written twice
+        ct.write_outputs(tagged, out, "2024-01")
+    assert spark.read.parquet(out).count() == 1          # _rejected/ not read
+    assert spark.read.parquet(ct.rejected_path(out, "2024-01")).count() == 2   # not 4
+
+
+
+# ---------- RC-19: counts per rule and the threshold ----------
+
+def test_dq_counts_one_row_per_rule(spark):
+    rows = [dq_row(), dq_row(), dq_row(fare="-1.00"), dq_row(minutes=-5, fare="-1.00")]
+    tagged = ct.tag_rules(spark.createDataFrame(rows, DQ_SCHEMA), "2024-01")
+    results = ct.dq_counts(tagged, "2024-01", "test-run")
+    assert len(results) == len(ct.dq_rules("2024-01"))            # every rule, even 0 failures
+    assert {r["rows_checked"] for r in results} == {4}
+    failed = {r["rule"]: r["rows_failed"] for r in results}
+    assert failed["negative_fare"] == 1                           # 2nd one counted once, below
+    assert failed["dropoff_before_pickup"] == 1
+    assert failed["null_pickup_ts"] == 0
+
+
+@pytest.mark.parametrize("failed, should_raise", [(0, False), (5, False), (6, True)])
+def test_check_thresholds(failed, should_raise):
+    results = [{"rule": "negative_fare", "rows_checked": 100, "rows_failed": failed}]
+    if should_raise:
+        with pytest.raises(ct.DQThresholdError, match="negative_fare=6/100"):
+            ct.check_thresholds(results)
+    else:
+        ct.check_thresholds(results)                              # 5% exactly is allowed

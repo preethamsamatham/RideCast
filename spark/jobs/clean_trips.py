@@ -1,6 +1,7 @@
 """RC-18: conform one month of NYC yellow taxi trips (2010-2024) to one schema."""
 import argparse
 import logging
+import uuid
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -81,6 +82,12 @@ ZONE_SCHEMA = T.StructType([
 
 ZONE_COLUMNS = ["pu_borough", "pu_zone", "do_borough", "do_zone", "zone_source"]
 
+# Max share of a month's rows one rule may reject before the job fails (RC-19, GUESS:
+# RC-9's worst real rule on 2024-01 was negative fares at about 1.3%).
+DQ_THRESHOLD = 0.05
+
+class DQThresholdError(RuntimeError):
+    """A rule rejected more rows than DQ_THRESHOLD allows: probably a bad file, not dirty rows."""  
 
 class UnmappedColumnError(ValueError):
     """A source file has a column the contract doesn't know about."""
@@ -152,22 +159,80 @@ def add_zones(trips: DataFrame, zones: DataFrame) -> DataFrame:
     )
 
 
+def in_month(month: str) -> Column:
+    """True when pickup_date falls inside --month (YYYY-MM)."""
+    start = F.to_date(F.lit(f"{month}-01"))
+    return (F.col("pickup_date") >= start) & (F.col("pickup_date") < F.add_months(start, 1))
+
+
 def keep_month(df: DataFrame, month: str) -> DataFrame:
     """Keep trips that start inside --month, so a re-run never touches other months."""
-    start = F.to_date(F.lit(f"{month}-01"))
-    return df.where(
-        (F.col("pickup_date") >= start) & (F.col("pickup_date") < F.add_months(start, 1))
-    )
+    return df.where(in_month(month))
+
+
+def dq_rules(month: str) -> list[tuple[str, Column]]:
+    """(rule name, condition that is True when a row BREAKS the rule), checked in order."""
+    pickup, dropoff = F.col("pickup_ts"), F.col("dropoff_ts")
+    return [
+        ("null_pickup_ts", pickup.isNull()),
+        ("outside_month", ~in_month(month)),
+        ("dropoff_before_pickup", dropoff < pickup),
+        ("duration_over_24h", dropoff > pickup + F.expr("INTERVAL 24 HOURS")),
+        ("negative_fare", F.col("fare_amount") < 0),
+        ("distance_over_200mi", F.col("trip_distance") > 200),
+    ]
+
+
+def tag_rules(df: DataFrame, month: str) -> DataFrame:
+    """Add dq_rule: the FIRST rule a row breaks, or NULL if it passes them all."""
+    checks = [F.when(broken, name) for name, broken in dq_rules(month)]
+    return df.withColumn("dq_rule", F.coalesce(*checks))
 
 
 def transform(raw: DataFrame, zones: DataFrame, month: str) -> DataFrame:
-    """All the logic, no I/O: raw month in, curated rows out."""
+    """All the logic, no I/O: raw month in, every row out, tagged with dq_rule."""
     df = to_target_types(decode_2010_codes(rename_columns(raw)))
     df = add_zones(df, zones)
     df = df.withColumn("pickup_date", F.to_date("pickup_ts"))
-    df = keep_month(df, month)
-    return df.select(*TARGET_SCHEMA.fieldNames(), *ZONE_COLUMNS, "pickup_date")
+    df = df.select(*TARGET_SCHEMA.fieldNames(), *ZONE_COLUMNS, "pickup_date")
+    return tag_rules(df, month)
 
+
+def split_rejected(tagged: DataFrame) -> tuple[DataFrame, DataFrame]:
+    """Good rows (dq_rule dropped) and rejected rows (dq_rule kept)."""
+    good = tagged.where(F.col("dq_rule").isNull()).drop("dq_rule")
+    rejected = tagged.where(F.col("dq_rule").isNotNull())
+    return good, rejected
+
+
+def rejected_path(output: str, month: str) -> str:
+    """One folder per month. The leading _ hides it from readers of `output`."""
+    return f"{output}/_rejected/month={month}"
+
+
+def write_outputs(tagged: DataFrame, output: str, month: str) -> None:
+    """Good rows by pickup_date (dynamic overwrite); rejected rows replace their month folder."""
+    good, rejected = split_rejected(tagged)
+    good.write.mode("overwrite").partitionBy("pickup_date").parquet(output)
+    rejected.write.mode("overwrite").parquet(rejected_path(output, month))
+
+def dq_counts(tagged: DataFrame, month: str, run_id: str) -> list[dict]:
+    """One result per rule, from ONE groupBy pass. Only ~7 tiny rows reach the driver."""
+    per_rule = {r["dq_rule"]: r["count"] for r in tagged.groupBy("dq_rule").count().collect()}
+    rows_checked = sum(per_rule.values())
+    return [
+        {"run_id": run_id, "month": month, "rule": name,
+         "rows_checked": rows_checked, "rows_failed": per_rule.get(name, 0)}
+        for name, _ in dq_rules(month)
+    ]
+
+
+def check_thresholds(results: list[dict], threshold: float = DQ_THRESHOLD) -> None:
+    """Raise if any rule rejected more than `threshold` of the rows checked."""
+    over = [r for r in results if r["rows_failed"] > threshold * r["rows_checked"]]
+    if over:
+        detail = ", ".join(f"{r['rule']}={r['rows_failed']}/{r['rows_checked']}" for r in over)
+        raise DQThresholdError(f"Rules over {threshold:.0%}: {detail}")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -179,6 +244,7 @@ def main() -> None:
     p.add_argument("--input", required=True, help="that month's Parquet file")
     p.add_argument("--output", required=True, help="curated folder for this trip type")
     p.add_argument("--zones", required=True, help="taxi_zone_lookup.csv")
+    p.add_argument("--run-id", default=None, help="defaults to a random id")
     args = p.parse_args()
 
     spark = (
@@ -188,12 +254,20 @@ def main() -> None:
     )
     raw = spark.read.parquet(args.input)
     zones = spark.read.csv(args.zones, header=True, schema=ZONE_SCHEMA)
-    out = transform(raw, zones, args.month)
-    out.write.mode("overwrite").partitionBy("pickup_date").parquet(args.output)
+    run_id = args.run_id or uuid.uuid4().hex[:12]
 
-    rows_in = raw.count()
+    tagged = transform(raw, zones, args.month).cache()   # used by 3 actions below
+    results = dq_counts(tagged, args.month, run_id)        # action 1
+    for r in results:
+        log.info("dq run_id=%s month=%s rule=%s failed=%d of %d",
+                 run_id, args.month, r["rule"], r["rows_failed"], r["rows_checked"])
+    check_thresholds(results)          # raises -> exit code 1, nothing written to curated
+    write_outputs(tagged, args.output, args.month)         # actions 2 and 3
+    tagged.unpersist()
+
+    rows_in = results[0]["rows_checked"]
     rows_out = keep_month(spark.read.parquet(args.output), args.month).count()
-    log.info("month=%s rows_in=%d rows_out=%d dropped=%d",
+    log.info("month=%s rows_in=%d rows_out=%d rejected=%d",
              args.month, rows_in, rows_out, rows_in - rows_out)
     spark.stop()
 
