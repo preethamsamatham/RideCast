@@ -1,14 +1,13 @@
 """RC-18 tests: a few hand-made rows per schema era (RC-9 drift table)."""
 from datetime import datetime as dt
+from datetime import timedelta, timezone
+from decimal import Decimal
 
 import clean_trips as ct
 import pytest
 
-from datetime import timedelta, timezone
-from decimal import Decimal
-
-
 # ---------- fixtures: tiny DataFrames shaped like each era ----------
+
 
 @pytest.fixture(scope="module")
 def zones(spark):
@@ -148,7 +147,6 @@ def test_rerun_rewrites_only_its_own_month(spark, zones, tmp_path):
     assert days == ["2024-01-15", "2024-02-15"]
 
 
-
 # ---------- RC-19: each row is tagged with the first rule it breaks ----------
 
 DQ_SCHEMA = (
@@ -180,7 +178,6 @@ def test_tag_rules(spark, row, expected):
     assert ct.tag_rules(df, "2024-01").first()["dq_rule"] == expected
 
 
-
 # ---------- RC-19: rejected rows are kept, not deleted ----------
 
 def test_rejected_rows_keep_their_rule(spark, zones):
@@ -202,7 +199,6 @@ def test_rejected_folder_is_hidden_and_rerun_safe(spark, zones, tmp_path):
         ct.write_outputs(tagged, out, "2024-01")
     assert spark.read.parquet(out).count() == 1          # _rejected/ not read
     assert spark.read.parquet(ct.rejected_path(out, "2024-01")).count() == 2   # not 4
-
 
 
 # ---------- RC-19: counts per rule and the threshold ----------
@@ -227,8 +223,6 @@ def test_check_thresholds(failed, should_raise):
             ct.check_thresholds(results)
     else:
         ct.check_thresholds(results)                              # 5% exactly is allowed
-
-
 
 
 # ---------- RC-19: rows for ops.dq_results ----------

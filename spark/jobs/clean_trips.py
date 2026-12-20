@@ -87,8 +87,10 @@ ZONE_COLUMNS = ["pu_borough", "pu_zone", "do_borough", "do_zone", "zone_source"]
 # RC-9's worst real rule on 2024-01 was negative fares at about 1.3%).
 DQ_THRESHOLD = 0.05
 
+
 class DQThresholdError(RuntimeError):
     """A rule rejected more rows than DQ_THRESHOLD allows: probably a bad file, not dirty rows."""
+
 
 class UnmappedColumnError(ValueError):
     """A source file has a column the contract doesn't know about."""
@@ -217,6 +219,7 @@ def write_outputs(tagged: DataFrame, output: str, month: str) -> None:
     good.write.mode("overwrite").partitionBy("pickup_date").parquet(output)
     rejected.write.mode("overwrite").parquet(rejected_path(output, month))
 
+
 def dq_counts(tagged: DataFrame, month: str, run_id: str) -> list[dict]:
     """One result per rule, from ONE groupBy pass. Only ~7 tiny rows reach the driver."""
     per_rule = {r["dq_rule"]: r["count"] for r in tagged.groupBy("dq_rule").count().collect()}
@@ -235,6 +238,7 @@ def check_thresholds(results: list[dict], threshold: float = DQ_THRESHOLD) -> No
         detail = ", ".join(f"{r['rule']}={r['rows_failed']}/{r['rows_checked']}" for r in over)
         raise DQThresholdError(f"Rules over {threshold:.0%}: {detail}")
 
+
 def to_bq_rows(results: list[dict], loaded_at: datetime) -> list[dict]:
     """The rows for ops.dq_results: each result plus when it was written (JSON-ready)."""
     return [{**r, "loaded_at": loaded_at.isoformat()} for r in results]
@@ -242,12 +246,13 @@ def to_bq_rows(results: list[dict], loaded_at: datetime) -> list[dict]:
 
 def write_dq_results(results: list[dict], project: str, table: str = "ops.dq_results") -> None:
     """Append this run's results with a batch load job (free), not streaming inserts."""
-    from google.cloud import bigquery   # only needed when --bq-project is given
+    from google.cloud import bigquery  # only needed when --bq-project is given
 
     client = bigquery.Client(project=project)
     rows = to_bq_rows(results, datetime.now(timezone.utc))
     config = bigquery.LoadJobConfig(write_disposition="WRITE_APPEND")
     client.load_table_from_json(rows, f"{project}.{table}", job_config=config).result()
+
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

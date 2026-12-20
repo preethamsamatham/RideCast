@@ -53,3 +53,24 @@
 | 2024-01 | 2,964,624 | 2,964,606 | 18 | pickup date outside January (same 18 as RC-9) |
 | 2015-06 | 12,324,936 | 12,324,936 | 0 | no stray dates in this month |
 - Re-running 2024-01 gave the same rows_out (dynamic partition overwrite, no duplicates).
+
+### Data quality results (clean_trips.py, RC-19, Dec 19)
+Rows rejected BY each rule (first rule wins, so each row counts once). Same runs are in BigQuery `ops.dq_results`.
+
+| Rule | 2024-01 | 2015-06 |
+|---|---:|---:|
+| null_pickup_ts | 0 | 0 |
+| outside_month | 18 | 0 |
+| dropoff_before_pickup | 56 | 123 |
+| duration_over_24h | 16 | 17 |
+| negative_fare | 37,446 | 4,432 |
+| distance_over_200mi | 31 | 89 |
+| **rejected** | **37,567** | **4,661** |
+| rows_in | 2,964,624 | 12,324,936 |
+| rows_out (good) | 2,927,057 | 12,320,275 |
+
+- RC-18's "Cleaning results" above only checked the month, which is why it showed 18 and 0 dropped. RC-19's rules also catch bad times, fares and distances.
+- Negative fares in 2024-01 by payment_type (all 37,448 negative fares, before rule order): 4 dispute 21,406 (57%), 2 cash 8,208 (22%), 3 no charge 5,740 (15%), 0 flex fare 2,066 (6%), 1 card 28. Mostly adjustment records reversing an earlier charge, not rides (GUESS: not matched to the original trips).
+- Negative fares are 1.26% of 2024-01 but 0.04% of 2015-06. GUESS: the way disputes and refunds are recorded changed between eras.
+- outside_month rows in 2024-01 are New Year's Eve pickups between 23:39 and 23:56 on 2023-12-31 that ended up in the January file.
+- Example worth a look later: -$31.50, 0.01 mi, 44 s, cash. Looks like a cancelled or voided trip.

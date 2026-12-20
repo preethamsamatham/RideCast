@@ -1,3 +1,4 @@
 pyspark==4.2.1
 pytest==9.2.0
 google-cloud-bigquery==3.47.2
+ruff==0.17.8
