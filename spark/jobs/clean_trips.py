@@ -88,7 +88,7 @@ ZONE_COLUMNS = ["pu_borough", "pu_zone", "do_borough", "do_zone", "zone_source"]
 DQ_THRESHOLD = 0.05
 
 class DQThresholdError(RuntimeError):
-    """A rule rejected more rows than DQ_THRESHOLD allows: probably a bad file, not dirty rows."""  
+    """A rule rejected more rows than DQ_THRESHOLD allows: probably a bad file, not dirty rows."""
 
 class UnmappedColumnError(ValueError):
     """A source file has a column the contract doesn't know about."""

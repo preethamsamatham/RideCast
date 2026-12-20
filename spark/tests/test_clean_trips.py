@@ -70,7 +70,7 @@ def run(spark, zones, rows, schema, month):
     (ERA_2010, [row_2010()], "2010-01"),
     (ERA_2015, [row_modern(pickup=dt(2015, 6, 3, 9, 0), fees=(None, None))], "2015-06"),
     (
-        ERA_2019, 
+        ERA_2019,
         [row_modern(pickup=dt(2019, 1, 3, 9, 0), passengers=1.0, fees=(2.5, None))],
         "2019-01"),
     (ERA_2024, [row_modern()], "2024-01"),
@@ -179,7 +179,7 @@ def test_tag_rules(spark, row, expected):
     df = spark.createDataFrame([row], DQ_SCHEMA)
     assert ct.tag_rules(df, "2024-01").first()["dq_rule"] == expected
 
-    
+
 
 # ---------- RC-19: rejected rows are kept, not deleted ----------
 
@@ -239,4 +239,4 @@ def test_to_bq_rows_adds_loaded_at():
     when = dt(2026, 12, 19, 18, 0, tzinfo=timezone.utc)
     rows = ct.to_bq_rows(results, when)
     assert rows == [{**results[0], "loaded_at": "2026-12-19T18:00:00+00:00"}]
-    assert "loaded_at" not in results[0]                  # input left unchanged        
+    assert "loaded_at" not in results[0]                  # input left unchanged
