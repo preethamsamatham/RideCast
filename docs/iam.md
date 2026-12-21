@@ -26,3 +26,7 @@ All grants are additive `_iam_member` resources in `terraform/modules/iam`. No b
 ## Verified (Dec 9)
 - As rc-ingest: upload to landing succeeded; delete returned 403 `storage.objects.delete` denied.
 - Side effect: rc-ingest cannot overwrite objects (overwrite = delete + create), so ingest must skip existing files.
+
+
+## Known gap (RC-20)
+- rc-dataproc's project-level roles/dataproc.worker includes storage.objects.* permissions for every bucket in the project, so the bucket-level grants above are not the real limit on what Dataproc VMs can read or write. The Dataproc docs suggest a custom role with the Worker permissions but narrower storage.objects permissions (https://docs.cloud.google.com/managed-spark/docs/concepts/configuring-clusters/service-accounts). Not fixed yet: a hardening story for Sprint 12 (governance).
