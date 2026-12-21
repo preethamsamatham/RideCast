@@ -37,6 +37,7 @@ create() {
     --secondary-worker-type=spot \
     --secondary-worker-boot-disk-size=50GB \
     --enable-component-gateway \
+    --properties=spark:spark.sql.defaultCatalog=spark_catalog \
     --max-idle=10m \
     --max-age=2h \
     --labels=project=ridecast,env=dev,owner=preetham,story=rc-20
