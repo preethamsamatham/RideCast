@@ -68,4 +68,3 @@ resource "google_service_account_iam_member" "ingest_impersonation" {
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "user:${var.impersonator_email}"
 }
-
