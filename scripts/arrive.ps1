@@ -11,6 +11,10 @@ if (git status --porcelain) {
 
 git fetch origin
 git switch $Branch
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Could not switch to $Branch. Check the branch name." -ForegroundColor Red
+    exit 1
+}
 git pull
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Pull failed." -ForegroundColor Red
