@@ -234,3 +234,19 @@ def test_to_bq_rows_adds_loaded_at():
     rows = ct.to_bq_rows(results, when)
     assert rows == [{**results[0], "loaded_at": "2026-12-19T18:00:00+00:00"}]
     assert "loaded_at" not in results[0]                  # input left unchanged
+
+
+# ---------- RC-21: rows in = rows out + rejected ----------
+
+def test_row_counts_that_add_up_pass():
+    ct.check_row_counts(rows_in=100, rejected=3, rows_out=97)
+
+
+@pytest.mark.parametrize("rows_out", [
+    194,   # written twice (what happened on Serverless)
+    96,    # one row lost
+    0,     # nothing written
+])
+def test_row_counts_that_do_not_add_up_fail(rows_out):
+    with pytest.raises(ct.RowCountError):
+        ct.check_row_counts(rows_in=100, rejected=3, rows_out=rows_out)
