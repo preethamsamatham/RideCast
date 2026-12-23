@@ -87,9 +87,24 @@ ZONE_COLUMNS = ["pu_borough", "pu_zone", "do_borough", "do_zone", "zone_source"]
 # RC-9's worst real rule on 2024-01 was negative fares at about 1.3%).
 DQ_THRESHOLD = 0.05
 
+# Serverless runtime 4.0 defaults to a committer that ADDS files on a dynamic overwrite
+# instead of replacing the day (RC-21, proven with scripts/check_overwrite.py).
+# Pin Spark's own committer so a re-run replaces its days wherever the job runs.
+WRITE_SETTINGS = {
+    "spark.sql.sources.partitionOverwriteMode": "dynamic",
+    "spark.sql.sources.commitProtocolClass":
+        "org.apache.spark.sql.execution.datasources.SQLHadoopMapReduceCommitProtocol",
+    "spark.sql.parquet.output.committer.class":
+        "org.apache.parquet.hadoop.ParquetOutputCommitter",
+}
+
 
 class DQThresholdError(RuntimeError):
     """A rule rejected more rows than DQ_THRESHOLD allows: probably a bad file, not dirty rows."""
+
+class RowCountError(RuntimeError):
+    """Rows in curated don't add up: the write lost rows or duplicated them."""
+
 
 
 class UnmappedColumnError(ValueError):
@@ -238,6 +253,15 @@ def check_thresholds(results: list[dict], threshold: float = DQ_THRESHOLD) -> No
         detail = ", ".join(f"{r['rule']}={r['rows_failed']}/{r['rows_checked']}" for r in over)
         raise DQThresholdError(f"Rules over {threshold:.0%}: {detail}")
 
+def check_row_counts(rows_in: int, rejected: int, rows_out: int) -> None:
+    """Every row read must be either in curated or rejected. Raise if not."""
+    expected = rows_in - rejected
+    if rows_out != expected:
+        raise RowCountError(f"curated has {rows_out} rows, expected {expected} "
+                            f"({rows_in} in - {rejected} rejected)")
+
+
+
 
 def to_bq_rows(results: list[dict], loaded_at: datetime) -> list[dict]:
     """The rows for ops.dq_results: each result plus when it was written (JSON-ready)."""
@@ -270,7 +294,7 @@ def main() -> None:
 
     spark = (
         SparkSession.builder.appName(f"clean_trips_{args.trip_type}_{args.month}")
-        .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
+        .config(map=WRITE_SETTINGS)
         .getOrCreate()
     )
     raw = spark.read.parquet(args.input)
@@ -289,9 +313,11 @@ def main() -> None:
     tagged.unpersist()
 
     rows_in = results[0]["rows_checked"]
+    rejected = sum(r["rows_failed"] for r in results)
     rows_out = keep_month(spark.read.parquet(args.output), args.month).count()
     log.info("month=%s rows_in=%d rows_out=%d rejected=%d",
-             args.month, rows_in, rows_out, rows_in - rows_out)
+             args.month, rows_in, rows_out, rejected)
+    check_row_counts(rows_in, rejected, rows_out)      # raises -> exit code 1
     spark.stop()
 
 
